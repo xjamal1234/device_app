@@ -1,8 +1,13 @@
 
 from typing import List, Optional
+from services.camera.camera import Camera
+from connectivity.network import handle_frame
+from services.vision.qr_detector import classify_frame
+from services.vision.ocr import run_ocr_placeholder
 from core import events as E
 from core import config as C
 from connectivity import network
+import time
 
 class OfflineOrchestrator:
     """
@@ -12,10 +17,11 @@ class OfflineOrchestrator:
       - tts: كائن يوفر speak(text) و stop()
       - session_store: يوفر save_state(dict) و load_state(default)
     """
-    def __init__(self, bus, tts, session_store):
+    def __init__(self, bus, tts, session_store, camera: Optional[Camera] = None):
         self.bus = bus
         self.tts = tts
         self.session_store = session_store
+        self.camera = camera
 
         self.lines: List[str] = []
         self.line_index: int = 0
@@ -52,8 +58,11 @@ class OfflineOrchestrator:
         self.bus.subscribe(E.NET_ONLINE, self._on_net_online)
         self.bus.subscribe(E.NET_CONNECT_FAILED, self._on_connect_failed)
 
-        # ممكن تعلن الحالة بالعربي
-        # self._speak("الوضع أوفلاين جاهز")
+        # Announce offline mode on entry
+        try:
+            self.tts.speak("Offline")
+        except Exception:
+            pass
 
     def stop(self):
         # تنظيف بسيط (اختياري)
@@ -67,10 +76,53 @@ class OfflineOrchestrator:
     def _on_capture(self, _data=None):
         if self.paused:
             return
+        if self.camera is None:
+            return
         self.busy_with_capture = True
-        # هون بتعمل تريغر للالتقاط/الـOCR حسب نظامك
-        # ممكن ترسل حدث للكاميرا أو للسيرفر؛ حالياً بس إعلان:
-        # print("[Offline] capture requested")
+        
+        # Optional delay before capturing (configured via CAPTURE_DELAY_S)
+        try:
+            delay_s = float(getattr(C, "CAPTURE_DELAY_S", 0.0))
+        except Exception:
+            delay_s = 0.0
+        if delay_s > 0:
+            time.sleep(delay_s)
+
+        try:
+            frame = self.camera.capture()
+            if frame is None:
+                self.busy_with_capture = False
+                return
+                
+            # Optionally classify for QR first
+            decision = None
+            if getattr(C, "CAPTURE_QR_ENABLED", True):
+                try:
+                    decision = classify_frame(frame)
+                except Exception as e:
+                    print(f"[Offline] QR classify failed: {e}")
+                    decision = None
+                
+            if decision and getattr(decision, "kind", "") == "wifi_qr":
+                print(f"[Offline] QR detected: {decision.kind}")
+                try:
+                    result = handle_frame(frame)
+                    print(f"[Offline] QR handled via network; result: {result}")
+                except Exception as e:
+                    print(f"[Offline] QR handling failed: {e}")
+                finally:
+                    self.busy_with_capture = False
+                return
+            else:
+                # fallback to OCR placeholder
+                lines = run_ocr_placeholder(frame)
+                print(f"[Offline] OCR produced {len(lines)} lines")
+                self.bus.emit("OCR_DONE", {"lines": lines})
+                self.busy_with_capture = False
+                
+        except Exception as e:
+            print(f"[Offline] Capture error: {e}")
+            self.busy_with_capture = False
 
     def _on_ocr_done(self, data):
         # توقع data: {"lines": List[str]}
