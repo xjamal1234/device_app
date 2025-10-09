@@ -41,6 +41,27 @@ OFFLINE_INTERLINE_DELAY_MS = _env_int("NABD_OFFLINE_INTERLINE_MS", 0)
 FEATURE_QR_FIRST           = _env_bool("NABD_FEATURE_QR_FIRST", True)
 FEATURE_AUTO_SWITCH_ONLINE = _env_bool("NABD_FEATURE_AUTO_ONLINE", True)
 
+# -------- Camera / Capture --------
+CAPTURE_SAVE_ENABLED = _env_bool("NABD_CAPTURE_SAVE", True)
+CAPTURE_SAVE_DIR     = Path(_env("NABD_CAPTURE_SAVE_DIR", str(DATA_DIR / "captures")))
+try:
+    CAPTURE_SAVE_DIR.mkdir(parents=True, exist_ok=True)
+except Exception:
+    pass
+
+# Optional user-facing delay after button press and before capture (seconds)
+CAPTURE_DELAY_S = float(_env("NABD_CAPTURE_DELAY_S", "0.0"))
+
+# Whether to run QR detection on captured frame when offline capture happens
+CAPTURE_QR_ENABLED = _env_bool("NABD_CAPTURE_QR_ENABLED", True)
+
+# Camera warm-up time before taking a frame (seconds)
+CAMERA_WARMUP_S = float(_env("NABD_CAMERA_WARMUP_S", "0.4"))
+
+# Requested still resolution for PiCamera2 (width x height). "0" keeps library default
+CAMERA_STILL_WIDTH  = _env_int("NABD_CAMERA_STILL_WIDTH", 0)
+CAMERA_STILL_HEIGHT = _env_int("NABD_CAMERA_STILL_HEIGHT", 0)
+
 # -------- Auto-connect (offline) --------
 # Static known networks can be provided via ENV as JSON if desired; fallback to empty dict
 import json as _json
