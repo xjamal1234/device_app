@@ -12,8 +12,6 @@ Features:
 - Graceful error handling for GPIO/camera failures
 - Integration with existing QR/OCR pipeline
 
-Author: AI Assistant
-Date: 2024
 """
 
 import logging
@@ -47,8 +45,11 @@ class GPIOButtonHandler:
     Thread-safe and designed to work alongside the network monitoring loop.
     """
     
-    def __init__(self, bus: EventBus, gpio_pin: int = 17, 
-                 debounce_ms: int = 50, long_press_ms: int = 1000):
+    def __init__(self, bus: EventBus, gpio_pin: int = 17,
+                 debounce_ms: int = 50, long_press_ms: int = 1000,
+                 capture_handler: Optional[Callable] = None,
+                 long_handler: Optional[Callable] = None,
+                 double_handler: Optional[Callable] = None):
         """
         Initialize GPIO button handler.
         
@@ -62,18 +63,24 @@ class GPIOButtonHandler:
         self.gpio_pin = gpio_pin
         self.debounce_ms = debounce_ms / 1000.0  # Convert to seconds
         self.long_press_ms = long_press_ms / 1000.0
-        
+
         # Button state tracking
-        self._button: Optional[Button] = None
-        self._press_start_time: Optional[float] = None
-        self._last_press_time: float = 0.0
-        self._double_press_threshold: float = 0.4  # 400ms for double press
-        self._is_pressed: bool = False
-        
+        self._button = None
+        self._press_start_time = None
+        self._last_press_time = 0.0
+        self._double_press_threshold = 0.4  # 400ms for double press
+        self._is_pressed = False
+
         # Thread safety
         self._lock = threading.Lock()
         self._shutdown_event = threading.Event()
-        
+
+        # Optional external handlers for button actions. If provided,
+        # these will be called instead of emitting EventBus events.
+        self._capture_handler = capture_handler
+        self._long_handler = long_handler
+        self._double_handler = double_handler
+
         # Initialize GPIO if available
         self._init_gpio()
     
@@ -140,18 +147,37 @@ class GPIOButtonHandler:
         # Check for double press first
         if current_time - self._last_press_time <= self._double_press_threshold:
             logger.info("Double press detected - requesting online mode")
-            self.bus.emit(E.BTN_CAPTURE_DOUBLE)
+            if self._double_handler:
+                try:
+                    self._double_handler()
+                except Exception as e:
+                    logger.error("Double handler error: %s", e)
+            else:
+                self.bus.emit(E.BTN_CAPTURE_DOUBLE)
+
             self._last_press_time = current_time
             return
-        
+
         # Determine single press type
         if press_duration >= self.long_press_ms:
             logger.info("Long press detected - toggling TTS language")
-            self.bus.emit(E.BTN_CAPTURE_LONG)
+            if self._long_handler:
+                try:
+                    self._long_handler()
+                except Exception as e:
+                    logger.error("Long handler error: %s", e)
+            else:
+                self.bus.emit(E.BTN_CAPTURE_LONG)
         else:
             logger.info("Short press detected - triggering capture")
-            self.bus.emit(E.BTN_CAPTURE_SHORT)
-        
+            if self._capture_handler:
+                try:
+                    self._capture_handler()
+                except Exception as e:
+                    logger.error("Capture handler error: %s", e)
+            else:
+                self.bus.emit(E.BTN_CAPTURE_SHORT)
+
         self._last_press_time = current_time
     
     def start(self) -> None:
@@ -233,7 +259,10 @@ class ButtonEventLogger:
 
 
 # Factory function for easy integration
-def create_gpio_button_handler(bus: EventBus, gpio_pin: int = 17) -> GPIOButtonHandler:
+def create_gpio_button_handler(bus: EventBus, gpio_pin: int = 17,
+                               capture_handler: Optional[Callable] = None,
+                               long_handler: Optional[Callable] = None,
+                               double_handler: Optional[Callable] = None) -> GPIOButtonHandler:
     """
     Factory function to create and configure GPIO button handler.
     
@@ -244,5 +273,8 @@ def create_gpio_button_handler(bus: EventBus, gpio_pin: int = 17) -> GPIOButtonH
     Returns:
         Configured GPIOButtonHandler instance
     """
-    return GPIOButtonHandler(bus, gpio_pin)
+    return GPIOButtonHandler(bus, gpio_pin,
+                             capture_handler=capture_handler,
+                             long_handler=long_handler,
+                             double_handler=double_handler)
 
