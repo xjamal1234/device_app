@@ -1,0 +1,5 @@
+piper-tts
+soundfile
+numpy
+easyocr
+opencv-python-headless
